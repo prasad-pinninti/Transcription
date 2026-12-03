@@ -22,16 +22,18 @@ logging.basicConfig(
 )
 logger = logging.getLogger("whisper-service")
 
-MODEL_SIZE = os.getenv("WHISPER_MODEL_SIZE", "small")
+MODEL_SIZE = os.getenv("WHISPER_MODEL_SIZE", "base")
 DEVICE = os.getenv("WHISPER_DEVICE", "cpu")
 COMPUTE_TYPE = os.getenv("WHISPER_COMPUTE_TYPE", "int8")
-CPU_THREADS = int(os.getenv("WHISPER_CPU_THREADS", "6"))
+CPU_THREADS = int(os.getenv("WHISPER_CPU_THREADS", "2"))
 
 DEVANAGARI_RE = re.compile(r"[\u0900-\u097F]")
 LATIN_RE = re.compile(r"[A-Za-z]")
 ARABIC_SCRIPT_RE = re.compile(r"[\u0600-\u06FF]")
 
 whisper_model: Optional[WhisperModel] = None
+model_load_error: Optional[str] = None
+model_ready_event: Optional[asyncio.Event] = None
 inference_lock = asyncio.Lock()
 
 
@@ -311,36 +313,78 @@ def run_transcription(
     }
 
 
+async def load_model_in_background():
+    global whisper_model, model_load_error
+    try:
+        logger.info(
+            "Loading faster-whisper model=%s device=%s compute_type=%s threads=%d",
+            MODEL_SIZE,
+            DEVICE,
+            COMPUTE_TYPE,
+            CPU_THREADS,
+        )
+        loaded_model = await asyncio.to_thread(
+            WhisperModel,
+            MODEL_SIZE,
+            device=DEVICE,
+            compute_type=COMPUTE_TYPE,
+            cpu_threads=CPU_THREADS,
+        )
+        whisper_model = loaded_model
+        # Warm up CTranslate2 and Silero VAD so the first live utterance has low latency
+        await asyncio.to_thread(
+            run_transcription,
+            np.zeros(8000, dtype=np.float32),
+            "hi-en",
+            None,
+            True,
+            1,
+            0.5,
+        )
+        logger.info("Whisper model loaded and ready")
+    except Exception as exc:
+        model_load_error = str(exc)
+        logger.exception("Failed to load Whisper model: %s", exc)
+    finally:
+        if model_ready_event is not None:
+            model_ready_event.set()
+
+
+async def ensure_model_ready():
+    if whisper_model is not None:
+        return
+    if model_load_error:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Whisper model failed to load: {model_load_error}",
+        )
+    if model_ready_event is not None and not model_ready_event.is_set():
+        try:
+            await asyncio.wait_for(model_ready_event.wait(), timeout=45.0)
+        except asyncio.TimeoutError as exc:
+            raise HTTPException(status_code=503, detail="Whisper model is still loading") from exc
+    if model_load_error:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Whisper model failed to load: {model_load_error}",
+        )
+    if whisper_model is None:
+        raise HTTPException(status_code=503, detail="Whisper model is still loading")
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    global whisper_model
-    logger.info(
-        "Loading faster-whisper model=%s device=%s compute_type=%s threads=%d",
-        MODEL_SIZE,
-        DEVICE,
-        COMPUTE_TYPE,
-        CPU_THREADS,
-    )
-    whisper_model = await asyncio.to_thread(
-        WhisperModel,
-        MODEL_SIZE,
-        device=DEVICE,
-        compute_type=COMPUTE_TYPE,
-        cpu_threads=CPU_THREADS,
-    )
-    # Warm up CTranslate2 and Silero VAD so the first live utterance has low latency
-    await asyncio.to_thread(
-        run_transcription,
-        np.zeros(8000, dtype=np.float32),
-        "hi-en",
-        None,
-        True,
-        1,
-        0.5,
-    )
-    logger.info("Whisper model loaded and ready")
-    yield
-    whisper_model = None
+    global whisper_model, model_load_error, model_ready_event
+    model_load_error = None
+    model_ready_event = asyncio.Event()
+    loader_task = asyncio.create_task(load_model_in_background())
+    try:
+        yield
+    finally:
+        if not loader_task.done():
+            loader_task.cancel()
+        whisper_model = None
+        model_ready_event = None
 
 
 app = FastAPI(
@@ -360,11 +404,12 @@ app.add_middleware(
 @app.get("/health")
 async def health():
     return {
-        "status": "ok" if whisper_model is not None else "loading",
+        "status": "ok" if whisper_model is not None else ("error" if model_load_error else "loading"),
         "model_loaded": whisper_model is not None,
         "model_size": MODEL_SIZE,
         "device": DEVICE,
         "compute_type": COMPUTE_TYPE,
+        "error": model_load_error,
     }
 
 
@@ -378,8 +423,7 @@ async def transcribe_pcm(
     beam_size: int = Query(default=2, ge=1, le=5),
 ):
     """Transcribe raw 16-bit signed little-endian mono PCM audio bytes."""
-    if whisper_model is None:
-        raise HTTPException(status_code=503, detail="Whisper model is still loading")
+    await ensure_model_ready()
 
     raw_bytes = await request.body()
     if len(raw_bytes) < 3200:
@@ -420,8 +464,7 @@ async def transcribe_file(
     beam_size: int = Form(default=3, ge=1, le=5),
 ):
     """Transcribe an uploaded audio file (WAV, WebM, MP3, OGG, etc.)."""
-    if whisper_model is None:
-        raise HTTPException(status_code=503, detail="Whisper model is still loading")
+    await ensure_model_ready()
 
     content = await file.read()
     if not content:

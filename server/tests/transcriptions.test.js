@@ -3,6 +3,7 @@ import http from "node:http";
 import { after, before, describe, it } from "node:test";
 import WebSocket from "ws";
 import { createApp } from "../src/app.js";
+import { transcribePcmBuffer } from "../src/services/whisperClient.js";
 import {
   attachTranscribeWebSocket,
   computePcm16Rms,
@@ -423,5 +424,50 @@ describe("Server Auth, REST CRUD API, and WebSocket Streaming", () => {
       ),
       "and I have an interview tomorrow."
     );
+  });
+
+  it("retries transient 502 responses and formats HTML gateway pages cleanly", async () => {
+    const originalFetch = globalThis.fetch;
+    let calls = 0;
+
+    globalThis.fetch = async () => {
+      calls += 1;
+      if (calls === 1) {
+        return new Response("<!DOCTYPE html><html><title>502</title><body>Bad Gateway</body></html>", {
+          status: 502,
+          headers: { "Content-Type": "text/html" },
+        });
+      }
+      return new Response(JSON.stringify({ text: "hello after retry", detected_languages: ["en"] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    };
+
+    try {
+      const recovered = await transcribePcmBuffer(Buffer.alloc(3200), { retryDelayMs: 5 });
+      assert.equal(calls, 2);
+      assert.equal(recovered.text, "hello after retry");
+
+      calls = 0;
+      globalThis.fetch = async () => {
+        calls += 1;
+        return new Response("<!DOCTYPE html><html><title>502</title><body>Bad Gateway</body></html>", {
+          status: 502,
+          headers: { "Content-Type": "text/html" },
+        });
+      };
+
+      await assert.rejects(
+        () => transcribePcmBuffer(Buffer.alloc(3200), { retryDelayMs: 5 }),
+        (err) =>
+          err.message.includes("HTTP 502") &&
+          !err.message.includes("<!DOCTYPE html") &&
+          !err.message.includes("<html")
+      );
+      assert.equal(calls, 2);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });
