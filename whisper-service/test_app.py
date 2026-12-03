@@ -3,6 +3,7 @@ import numpy as np
 from app import (
     choose_hinglish_language,
     detect_script_languages,
+    normalize_requested_mode,
     resolve_whisper_params,
     split_vad_speech_chunks,
 )
@@ -11,6 +12,10 @@ from app import (
 class TestWhisperHelpers(unittest.TestCase):
     def test_detect_script_languages_mixed_hinglish(self):
         langs = detect_script_languages("नमस्ते, today we are testing Whisper.", "hi")
+        self.assertEqual(langs, ["hi", "en"])
+
+    def test_detect_script_languages_avoids_redundant_hi_en_tag(self):
+        langs = detect_script_languages("नमस्ते, today we are testing Whisper.", "hi-en")
         self.assertEqual(langs, ["hi", "en"])
 
     def test_detect_script_languages_english_only(self):
@@ -30,6 +35,14 @@ class TestWhisperHelpers(unittest.TestCase):
         lang, prompt = resolve_whisper_params("hi", None)
         self.assertEqual(lang, "hi")
         self.assertIsNone(prompt)
+
+    def test_normalize_requested_mode_handles_aliases_and_locales(self):
+        self.assertEqual(normalize_requested_mode("en-US"), "en")
+        self.assertEqual(normalize_requested_mode("hi_IN"), "hi")
+        self.assertEqual(normalize_requested_mode("Hindi"), "hi")
+        self.assertEqual(normalize_requested_mode("English"), "en")
+        self.assertEqual(normalize_requested_mode("en_hi"), "hi-en")
+        self.assertEqual(normalize_requested_mode("auto"), "auto")
 
     def test_choose_hinglish_language_picks_hindi_when_dominant(self):
         lang, score = choose_hinglish_language([("hi", 0.78), ("en", 0.14), ("ur", 0.05)])
