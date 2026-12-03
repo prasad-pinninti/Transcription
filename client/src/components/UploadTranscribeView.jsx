@@ -13,6 +13,27 @@ const LANGUAGE_OPTIONS = [
 
 // 30 seconds at 16 kHz mono Int16 (960,000 bytes) keeps each request fast and under limits
 const CHUNK_DURATION_BYTES = 16000 * 2 * 30;
+const MIN_PCM_BYTES = 3200; // 0.1s at 16 kHz mono Int16
+const MAX_AUDIO_FILE_BYTES = 100 * 1024 * 1024; // 100 MB raw upload guard
+const SUPPORTED_AUDIO_EXT_RE = /\.(wav|mp3|m4a|ogg|oga|opus|webm|aac|flac|mp4|wma)$/i;
+
+function validateAudioFile(file) {
+  if (!file || file.size === 0) {
+    return "Selected audio file is empty.";
+  }
+  if (file.size > MAX_AUDIO_FILE_BYTES) {
+    return "Audio file is too large (maximum 100 MB). Please upload a smaller recording.";
+  }
+  const hasAudioMime =
+    file.type.startsWith("audio/") ||
+    file.type === "video/webm" ||
+    file.type === "application/ogg";
+  const hasAudioExt = SUPPORTED_AUDIO_EXT_RE.test(file.name || "");
+  if ((file.type && !hasAudioMime && !hasAudioExt) || (!file.type && !hasAudioExt)) {
+    return "Unsupported file format. Please select a WAV, MP3, M4A, OGG, or WebM audio file.";
+  }
+  return "";
+}
 
 function mixToMonoFloat32(audioBuffer) {
   const { numberOfChannels, length } = audioBuffer;
@@ -44,6 +65,8 @@ export function UploadTranscribeView({ onSaveTranscript, saving }) {
 
   const handleFileChange = async (e) => {
     const file = e.target.files?.[0];
+    // Reset input value so users can re-select the same file after an error
+    e.target.value = "";
     if (!file) return;
 
     setError("");
@@ -51,16 +74,35 @@ export function UploadTranscribeView({ onSaveTranscript, saving }) {
     setSavedNotice(false);
     setFileName(file.name);
     setTitle(file.name.replace(/\.[^.]+$/, ""));
+
+    const validationError = validateAudioFile(file);
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
+
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) {
+      setError("Your browser does not support audio decoding.");
+      return;
+    }
+
     setProcessing(true);
     setProgressText("Decoding audio file...");
 
     try {
       const arrayBuffer = await file.arrayBuffer();
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
       const ctx = new AudioCtx();
       let pcm16Buffer;
       try {
-        const audioBuffer = await ctx.decodeAudioData(arrayBuffer);
+        let audioBuffer;
+        try {
+          audioBuffer = await ctx.decodeAudioData(arrayBuffer);
+        } catch {
+          throw new Error(
+            "Could not decode this audio file. Please make sure it is a valid WAV, MP3, M4A, OGG, or WebM recording."
+          );
+        }
         const mono = mixToMonoFloat32(audioBuffer);
         pcm16Buffer = resampleFloat32ToInt16Pcm(mono, audioBuffer.sampleRate);
       } finally {
@@ -68,6 +110,11 @@ export function UploadTranscribeView({ onSaveTranscript, saving }) {
       }
 
       const totalBytes = pcm16Buffer.byteLength;
+      if (totalBytes < MIN_PCM_BYTES) {
+        setError("Audio clip is too short or empty to transcribe (minimum 0.1 seconds).");
+        return;
+      }
+
       if (totalBytes <= CHUNK_DURATION_BYTES) {
         setProgressText(`Transcribing ${file.name}...`);
         const data = await transcribePcmFile(pcm16Buffer, language);
@@ -83,7 +130,7 @@ export function UploadTranscribeView({ onSaveTranscript, saving }) {
           const start = i * CHUNK_DURATION_BYTES;
           const end = Math.min(totalBytes, start + CHUNK_DURATION_BYTES);
           const slice = pcm16Buffer.slice(start, end);
-          if (slice.byteLength < 3200) continue;
+          if (slice.byteLength < MIN_PCM_BYTES) continue;
 
           const chunkRes = await transcribePcmFile(slice, language);
           if (chunkRes?.text) {
