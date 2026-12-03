@@ -37,6 +37,20 @@ model_ready_event: Optional[asyncio.Event] = None
 inference_lock = asyncio.Lock()
 
 
+LANGUAGE_ALIASES = {
+    "": "hi-en",
+    "hi-en": "hi-en",
+    "en-hi": "hi-en",
+    "hi+en": "hi-en",
+    "hinglish": "hi-en",
+    "multilingual": "hi-en",
+    "auto": "auto",
+    "detect": "auto",
+    "hindi": "hi",
+    "english": "en",
+}
+
+
 def detect_script_languages(text: str, primary_lang: Optional[str]) -> list[str]:
     """Infer present languages from Unicode scripts alongside Whisper's detected language."""
     langs: list[str] = []
@@ -46,17 +60,19 @@ def detect_script_languages(text: str, primary_lang: Optional[str]) -> list[str]
         langs.append("en")
     if not langs and primary_lang:
         langs.append(primary_lang)
-    elif primary_lang and primary_lang not in langs and primary_lang not in ("hi", "en"):
+    elif primary_lang and primary_lang not in langs and primary_lang not in ("hi", "en", "hi-en"):
         langs.insert(0, primary_lang)
     return langs
 
 
 def normalize_requested_mode(language: Optional[str]) -> str:
-    lang = (language or "hi-en").strip().lower()
-    if lang in ("", "hi-en", "hinglish", "multilingual"):
-        return "hi-en"
-    if lang == "auto":
-        return "auto"
+    lang = (language or "hi-en").strip().lower().replace("_", "-")
+    if lang in LANGUAGE_ALIASES:
+        return LANGUAGE_ALIASES[lang]
+    if "-" in lang:
+        base = lang.split("-", 1)[0]
+        if 2 <= len(base) <= 3:
+            return LANGUAGE_ALIASES.get(base, base)
     return lang
 
 
