@@ -183,5 +183,6 @@ cd server && npm test           # Backend tests
 
 ```bash
 cd client && npm run build      # Output: client/dist/
-live link:https://transcription-indol.vercel.app
 ```
+
+live link: https://transcription-indol.vercel.app
