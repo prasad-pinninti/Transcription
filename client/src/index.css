@@ -523,6 +523,13 @@ body {
   gap: 12px;
 }
 
+.active-mic-btns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .status-badge {
   display: inline-flex;
   align-items: center;

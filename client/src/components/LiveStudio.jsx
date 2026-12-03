@@ -164,7 +164,12 @@ export function LiveStudio({ onSaveTranscript, saving, lastSavedAt }) {
   };
 
   const hasSessionContent =
-    isListening || isProcessing || Boolean(combinedText) || Boolean(partialText) || isError;
+    isListening ||
+    isProcessing ||
+    Boolean(combinedText) ||
+    Boolean(partialText) ||
+    isError ||
+    Boolean(warning);
 
   const stateClass = isListening
     ? "state-recording"

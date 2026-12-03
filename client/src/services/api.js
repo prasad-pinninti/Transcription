@@ -3,6 +3,18 @@ const API_BASE =
   "https://transcription-backend-uhju.onrender.com/api";
 const TOKEN_STORAGE_KEY = "transcription_auth_token";
 
+export function getWebSocketUrl() {
+  if (import.meta.env.VITE_WS_URL) {
+    return import.meta.env.VITE_WS_URL;
+  }
+  if (/^https?:\/\//i.test(API_BASE)) {
+    const wsOrigin = API_BASE.replace(/^http/i, "ws").replace(/\/api\/?$/i, "").replace(/\/+$/, "");
+    return `${wsOrigin}/ws/transcribe`;
+  }
+  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+  return `${proto}//${window.location.host}/ws/transcribe`;
+}
+
 export function getStoredToken() {
   try {
     return localStorage.getItem(TOKEN_STORAGE_KEY) || "";

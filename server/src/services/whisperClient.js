@@ -17,13 +17,19 @@ export async function transcribePcmBuffer(
     params.set("initial_prompt", initialPrompt);
   }
 
-  const response = await fetch(`${config.whisperServiceUrl}/transcribe/pcm?${params.toString()}`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/octet-stream",
-    },
-    body: pcmBuffer,
-  });
+  let response;
+  try {
+    response = await fetch(`${config.whisperServiceUrl}/transcribe/pcm?${params.toString()}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/octet-stream",
+      },
+      body: pcmBuffer,
+      signal: AbortSignal.timeout(90000),
+    });
+  } catch (error) {
+    throw new Error(`Speech recognition service unreachable (${error.message})`);
+  }
 
   if (!response.ok) {
     const detail = await response.text().catch(() => response.statusText);
@@ -35,20 +41,14 @@ export async function transcribePcmBuffer(
 
 export async function checkWhisperHealth() {
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 60000);
-    try {
-      const response = await fetch(`${config.whisperServiceUrl}/health`, {
-        signal: controller.signal,
-      });
-      if (!response.ok) {
-        return { ok: false, error: `HTTP ${response.status}` };
-      }
-      const data = await response.json();
-      return { ok: Boolean(data.model_loaded), ...data };
-    } finally {
-      clearTimeout(timer);
+    const response = await fetch(`${config.whisperServiceUrl}/health`, {
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!response.ok) {
+      return { ok: false, error: `HTTP ${response.status}` };
     }
+    const data = await response.json();
+    return { ok: Boolean(data.model_loaded), ...data };
   } catch (error) {
     return { ok: false, error: error.message };
   }

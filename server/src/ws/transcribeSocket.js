@@ -1,21 +1,23 @@
 import { randomUUID } from "node:crypto";
 import { WebSocket, WebSocketServer } from "ws";
-import { transcribePcmBuffer } from "../services/whisperClient.js";
+import { checkWhisperHealth, transcribePcmBuffer } from "../services/whisperClient.js";
 
 const SAMPLE_RATE = 16000;
 const BYTES_PER_SAMPLE = 2;
 const BYTES_PER_SECOND = SAMPLE_RATE * BYTES_PER_SAMPLE;
 
-const PRE_ROLL_BYTES = Math.floor(BYTES_PER_SECOND * 0.35);
-const MIN_AUDIO_BYTES = Math.floor(BYTES_PER_SECOND * 0.5);
+const PRE_ROLL_BYTES = BYTES_PER_SECOND * 1; // Keep 1.0s pre-roll before speech onset
+const MIN_AUDIO_BYTES = Math.floor(BYTES_PER_SECOND * 0.45);
 const MAX_UTTERANCE_BYTES = BYTES_PER_SECOND * 14;
-const OVERLAP_BYTES = BYTES_PER_SECOND * 1; // 1.0s overlap when splitting continuous speech
-const MAX_FULL_RETRANSCRIBE_BYTES = BYTES_PER_SECOND * 35;
+const OVERLAP_BYTES = BYTES_PER_SECOND * 1;
+const MAX_FULL_RETRANSCRIBE_BYTES = BYTES_PER_SECOND * 45;
 
-const SPEECH_RMS_THRESHOLD = 0.006;
-const PARTIAL_INTERVAL_MS = 1400;
-const SILENCE_FINALIZE_MS = 1350;
+// Sensitive threshold for laptop/headset mics; Silero VAD in Whisper handles silence filtering
+const SPEECH_RMS_THRESHOLD = 0.002;
+const PARTIAL_INTERVAL_MS = 1500;
+const SILENCE_FINALIZE_MS = 1400;
 const CHECK_INTERVAL_MS = 250;
+const HEARTBEAT_INTERVAL_MS = 20000;
 
 export function computePcm16Rms(pcmBuffer) {
   const sampleCount = Math.floor(pcmBuffer.length / 2);
@@ -64,8 +66,33 @@ export function attachTranscribeWebSocket(httpServer, { transcribeFn = transcrib
     path: "/ws/transcribe",
   });
 
+  // Keep cloud/reverse-proxy WebSocket connections alive with periodic ping frames
+  const heartbeatInterval = setInterval(() => {
+    wss.clients.forEach((client) => {
+      if (client.isAlive === false) {
+        client.terminate();
+        return;
+      }
+      client.isAlive = false;
+      client.ping();
+    });
+  }, HEARTBEAT_INTERVAL_MS);
+  heartbeatInterval.unref?.();
+
+  wss.on("close", () => {
+    clearInterval(heartbeatInterval);
+  });
+  httpServer.once("close", () => {
+    clearInterval(heartbeatInterval);
+  });
+
   wss.on("connection", (ws) => {
     const connId = randomUUID().slice(0, 8);
+    ws.isAlive = true;
+    ws.on("pong", () => {
+      ws.isAlive = true;
+    });
+
     let active = false;
     let language = "hi-en";
 
@@ -78,6 +105,7 @@ export function attachTranscribeWebSocket(httpServer, { transcribeFn = transcrib
     let finalQueue = Promise.resolve();
 
     let lastFinalText = "";
+    let emittedFinalCount = 0;
     let splitOccurred = false;
     let sessionChunks = [];
     let sessionBytes = 0;
@@ -95,6 +123,7 @@ export function attachTranscribeWebSocket(httpServer, { transcribeFn = transcrib
     function resetSession() {
       resetUtteranceBuffer();
       lastFinalText = "";
+      emittedFinalCount = 0;
       splitOccurred = false;
       sessionChunks = [];
       sessionBytes = 0;
@@ -164,7 +193,6 @@ export function attachTranscribeWebSocket(httpServer, { transcribeFn = transcrib
 
       if (isMaxSplit) {
         splitOccurred = true;
-        // Retain 1.0s audio overlap so words at the split boundary are not cut off
         const overlapTail = snapshot.subarray(Math.max(0, snapshot.length - OVERLAP_BYTES));
         chunks = [overlapTail];
         totalBytes = overlapTail.length;
@@ -195,6 +223,7 @@ export function attachTranscribeWebSocket(httpServer, { transcribeFn = transcrib
 
           if (dedupedText) {
             lastFinalText = dedupedText;
+            emittedFinalCount += 1;
             sendJson(ws, {
               type: "final",
               segmentId: randomUUID(),
@@ -223,13 +252,14 @@ export function attachTranscribeWebSocket(httpServer, { transcribeFn = transcrib
       const langSnapshot = language;
       const fullBuffer = sessionChunks.length > 0 ? Buffer.concat(sessionChunks) : Buffer.alloc(0);
 
-      // If the user spoke across a max_duration split and the total recording <= 35s,
-      // re-transcribe the complete recording in one pass to eliminate boundary artifacts.
-      if (
-        splitOccurred &&
+      // Re-transcribe full recorded audio on stop if speech was split OR if no final text
+      // has been emitted yet (e.g., softer mics below RMS threshold), up to 45s.
+      const shouldRunFullPass =
         fullBuffer.length >= MIN_AUDIO_BYTES &&
-        fullBuffer.length <= MAX_FULL_RETRANSCRIBE_BYTES
-      ) {
+        fullBuffer.length <= MAX_FULL_RETRANSCRIBE_BYTES &&
+        (splitOccurred || emittedFinalCount === 0);
+
+      if (shouldRunFullPass) {
         await finalQueue;
         resetUtteranceBuffer();
 
@@ -244,7 +274,8 @@ export function attachTranscribeWebSocket(httpServer, { transcribeFn = transcrib
             beamSize: 3,
           });
 
-          if (result?.text) {
+          if (result?.text && result.text.trim()) {
+            emittedFinalCount += 1;
             sendJson(ws, {
               type: "session_final",
               segmentId: randomUUID(),
@@ -257,10 +288,22 @@ export function attachTranscribeWebSocket(httpServer, { transcribeFn = transcrib
           }
         } catch (error) {
           console.error(`[WS ${connId}] Full-session pass failed:`, error.message);
+          sendJson(ws, {
+            type: "error",
+            message: error.message || "Transcription service error",
+          });
+          return;
         }
+      } else {
+        await enqueueFinalInference("stop");
       }
 
-      await enqueueFinalInference("stop");
+      if (emittedFinalCount === 0 && sessionBytes >= MIN_AUDIO_BYTES) {
+        sendJson(ws, {
+          type: "no_speech",
+          message: "No speech detected in the recorded audio. Check your microphone level or input device.",
+        });
+      }
     }
 
     const silenceTimer = setInterval(() => {
@@ -293,6 +336,10 @@ export function attachTranscribeWebSocket(httpServer, { transcribeFn = transcrib
           resetSession();
           console.log(`[WS ${connId}] Session started language=${language}`);
           sendJson(ws, { type: "ready", language, sampleRate: SAMPLE_RATE });
+          if (transcribeFn === transcribePcmBuffer) {
+            // Wake up sleeping Whisper host (e.g. Render free tier) while user starts speaking
+            checkWhisperHealth().catch(() => {});
+          }
         } else if (msg.type === "config") {
           if (msg.language) {
             language = msg.language;

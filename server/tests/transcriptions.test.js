@@ -375,10 +375,44 @@ describe("Server Auth, REST CRUD API, and WebSocket Streaming", () => {
     });
 
     ws.close();
-    const finalMsg = messages.find((m) => m.type === "final");
-    assert.ok(finalMsg, "Expected a final transcript message");
+    const finalMsg = messages.find((m) => m.type === "final" || m.type === "session_final");
+    assert.ok(finalMsg, "Expected a final or session_final transcript message");
     assert.equal(finalMsg.text, "नमस्ते, this is a real-time multilingual test.");
     assert.deepEqual(finalMsg.detectedLanguages, ["hi", "en"]);
+  });
+
+  it("still transcribes low-volume soft microphone audio on stop instead of dropping it", async () => {
+    const messages = [];
+    const ws = new WebSocket(wsUrl);
+
+    await new Promise((resolve, reject) => {
+      ws.once("open", resolve);
+      ws.once("error", reject);
+    });
+    ws.on("message", (raw) => messages.push(JSON.parse(raw.toString("utf8"))));
+
+    ws.send(JSON.stringify({ type: "start", language: "en" }));
+    // Very quiet 0.6s audio (amplitude 30 => rms ~ 0.0006 < SPEECH_RMS_THRESHOLD)
+    const quietPcm = Buffer.alloc(19200);
+    for (let i = 0; i < quietPcm.length / 2; i++) {
+      quietPcm.writeInt16LE(Math.floor(Math.sin(i / 10) * 30), i * 2);
+    }
+    ws.send(quietPcm);
+    ws.send(JSON.stringify({ type: "stop" }));
+
+    await new Promise((resolve) => {
+      const check = setInterval(() => {
+        if (messages.some((m) => m.type === "stopped")) {
+          clearInterval(check);
+          resolve();
+        }
+      }, 25);
+    });
+
+    ws.close();
+    const sessionFinal = messages.find((m) => m.type === "session_final");
+    assert.ok(sessionFinal, "Expected session_final even for soft microphone input");
+    assert.equal(sessionFinal.text, "नमस्ते, this is a real-time multilingual test.");
   });
 
   it("deduplicates overlapping words at chunk boundaries", () => {

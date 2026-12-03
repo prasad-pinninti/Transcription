@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import cors from "cors";
 import express from "express";
 import { config } from "./config/env.js";
@@ -6,6 +9,9 @@ import { createAuthRouter } from "./routes/auth.js";
 import { createTranscriptionsRouter } from "./routes/transcriptions.js";
 import { checkWhisperHealth, transcribePcmBuffer } from "./services/whisperClient.js";
 import { optionalAuth } from "./utils/authToken.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const CLIENT_DIST_DIR = path.resolve(__dirname, "../../client/dist");
 
 export function createApp({
   getDbPool = getPool,
@@ -58,6 +64,18 @@ export function createApp({
       }
     }
   );
+
+  // Serve built React frontend in single-host production deployments
+  const indexHtmlPath = path.join(CLIENT_DIST_DIR, "index.html");
+  if (fs.existsSync(indexHtmlPath)) {
+    app.use(express.static(CLIENT_DIST_DIR));
+    app.get("*", (req, res, next) => {
+      if (req.path.startsWith("/api/") || req.path.startsWith("/ws/")) {
+        return next();
+      }
+      res.sendFile(indexHtmlPath);
+    });
+  }
 
   app.use((err, _req, res, _next) => {
     console.error("[Express Error]", err);

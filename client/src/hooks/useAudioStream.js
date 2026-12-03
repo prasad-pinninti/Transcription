@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { getWebSocketUrl } from "../services/api";
 
 const TARGET_SAMPLE_RATE = 16000;
 
@@ -48,17 +49,6 @@ export function resampleFloat32ToInt16Pcm(float32Buffer, inputSampleRate) {
   return pcm16.buffer;
 }
 
-function getWebSocketUrl() {
-  const configuredUrl = import.meta.env.VITE_WS_URL;
-
-  if (configuredUrl) {
-    return configuredUrl;
-  }
-
-  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-  return `${proto}//${window.location.host}/ws/transcribe`;
-}
-
 export function useAudioStream({ language, onFinalSegment }) {
   const [status, setStatus] = useState("idle"); // idle | connecting | listening | stopping | error
   const [error, setError] = useState("");
@@ -90,6 +80,7 @@ export function useAudioStream({ language, onFinalSegment }) {
   const stopTimeoutRef = useRef(null);
   const silenceWarnTimerRef = useRef(null);
   const hadNonZeroAudioRef = useRef(false);
+  const expectedCloseRef = useRef(false);
 
   const refreshDevices = useCallback(async () => {
     if (!navigator.mediaDevices?.enumerateDevices) return;
@@ -165,6 +156,7 @@ export function useAudioStream({ language, onFinalSegment }) {
     setPartialText("");
     setElapsedSeconds(0);
     hadNonZeroAudioRef.current = false;
+    expectedCloseRef.current = false;
 
     try {
       if (!navigator.mediaDevices?.getUserMedia) {
@@ -187,13 +179,24 @@ export function useAudioStream({ language, onFinalSegment }) {
       const trackSettings = activeTrack?.getSettings?.() || {};
       const deviceLabel = activeTrack?.label || "Default Microphone";
 
-      const ws = new WebSocket(getWebSocketUrl());
+      const wsUrl = getWebSocketUrl();
+      const ws = new WebSocket(wsUrl);
       ws.binaryType = "arraybuffer";
       wsRef.current = ws;
 
       await new Promise((resolve, reject) => {
-        ws.onopen = resolve;
-        ws.onerror = () => reject(new Error("Could not connect to WebSocket transcription server"));
+        const connectTimer = setTimeout(() => {
+          reject(new Error(`Timed out connecting to live transcription server (${wsUrl}).`));
+        }, 25000);
+
+        ws.onopen = () => {
+          clearTimeout(connectTimer);
+          resolve();
+        };
+        ws.onerror = () => {
+          clearTimeout(connectTimer);
+          reject(new Error(`Could not connect to live transcription server (${wsUrl}).`));
+        };
       });
 
       ws.onmessage = (event) => {
@@ -230,30 +233,42 @@ export function useAudioStream({ language, onFinalSegment }) {
           };
           setSegments([fullSegment]);
           onFinalRef.current?.(fullSegment);
+        } else if (msg.type === "no_speech") {
+          setWarning(msg.message || "No speech detected in that recording.");
         } else if (msg.type === "stopped") {
           if (stopTimeoutRef.current) {
             clearTimeout(stopTimeoutRef.current);
             stopTimeoutRef.current = null;
           }
+          expectedCloseRef.current = true;
           setPartialText("");
           setStatus("idle");
-          ws.close();
+          ws.close(1000, "Session complete");
         } else if (msg.type === "error") {
           setError(msg.message || "Transcription error");
         }
       };
 
       ws.onerror = () => {
-        setError("WebSocket connection encountered an error.");
+        setError("Live transcription WebSocket connection encountered an error.");
       };
 
-      ws.onclose = () => {
+      ws.onclose = (evt) => {
         if (stopTimeoutRef.current) {
           clearTimeout(stopTimeoutRef.current);
           stopTimeoutRef.current = null;
         }
         cleanupAudio();
-        setStatus((curr) => (curr === "error" ? curr : "idle"));
+        if (!expectedCloseRef.current) {
+          setError(
+            (prev) =>
+              prev ||
+              `Live transcription connection closed unexpectedly (code ${evt?.code || "unknown"}). Please try again.`
+          );
+          setStatus("error");
+        } else {
+          setStatus((curr) => (curr === "error" ? curr : "idle"));
+        }
       };
 
       ws.send(JSON.stringify({ type: "start", language: languageRef.current }));
@@ -280,7 +295,7 @@ export function useAudioStream({ language, onFinalSegment }) {
 
       const forwardSamples = (floatBuffer, rms, peak, reportedRate) => {
         const effectiveRate = reportedRate || actualSampleRate;
-        if (rms > 0.001) {
+        if (rms > 0.0004) {
           hadNonZeroAudioRef.current = true;
           setWarning("");
         }
@@ -304,16 +319,25 @@ export function useAudioStream({ language, onFinalSegment }) {
       silentGain.gain.value = 0;
       silentGain.connect(audioCtx.destination);
 
+      let workletAttached = false;
       if (audioCtx.audioWorklet) {
-        await audioCtx.audioWorklet.addModule("/pcm-processor.js");
-        const workletNode = new AudioWorkletNode(audioCtx, "pcm16-processor");
-        workletNode.port.onmessage = (evt) => {
-          forwardSamples(evt.data.samples, evt.data.rms, evt.data.peak, evt.data.sampleRate);
-        };
-        source.connect(workletNode);
-        workletNode.connect(silentGain);
-        nodeRef.current = workletNode;
-      } else {
+        try {
+          await audioCtx.audioWorklet.addModule("/pcm-processor.js");
+          const workletNode = new AudioWorkletNode(audioCtx, "pcm16-processor");
+          workletNode.port.onmessage = (evt) => {
+            forwardSamples(evt.data.samples, evt.data.rms, evt.data.peak, evt.data.sampleRate);
+          };
+          source.connect(workletNode);
+          workletNode.connect(silentGain);
+          nodeRef.current = workletNode;
+          workletAttached = true;
+        } catch {
+          // Fall back to ScriptProcessorNode if AudioWorklet fails to load on host/CSP
+          workletAttached = false;
+        }
+      }
+
+      if (!workletAttached) {
         const processor = audioCtx.createScriptProcessor(2048, 1, 1);
         processor.onaudioprocess = (evt) => {
           const channel = evt.inputBuffer.getChannelData(0);
@@ -345,8 +369,9 @@ export function useAudioStream({ language, onFinalSegment }) {
             `No audio signal detected from "${deviceLabel}". Check your microphone mute switch or select another mic.`
           );
         }
-      }, 3500);
+      }, 4000);
     } catch (err) {
+      expectedCloseRef.current = true;
       await cleanupAudio();
       if (wsRef.current) {
         try {
@@ -371,9 +396,12 @@ export function useAudioStream({ language, onFinalSegment }) {
       ws.send(JSON.stringify({ type: "stop" }));
       stopTimeoutRef.current = setTimeout(() => {
         if (ws.readyState === WebSocket.OPEN) {
+          expectedCloseRef.current = true;
+          setError("Server timed out finalizing the transcript. Please try again.");
+          setStatus("error");
           ws.close();
         }
-      }, 30000);
+      }, 60000);
     } else {
       setStatus("idle");
     }
@@ -385,10 +413,12 @@ export function useAudioStream({ language, onFinalSegment }) {
     setElapsedSeconds(0);
     setError("");
     setWarning("");
+    setStatus("idle");
   }, []);
 
   useEffect(() => {
     return () => {
+      expectedCloseRef.current = true;
       if (stopTimeoutRef.current) clearTimeout(stopTimeoutRef.current);
       cleanupAudio();
       if (wsRef.current) {
