@@ -71,6 +71,7 @@ export function useAudioStream({ language, onFinalSegment }) {
   });
 
   const wsRef = useRef(null);
+  const statusRef = useRef("idle");
   const audioCtxRef = useRef(null);
   const streamRef = useRef(null);
   const nodeRef = useRef(null);
@@ -159,11 +160,26 @@ export function useAudioStream({ language, onFinalSegment }) {
     setAudioLevel(0);
   }, []);
 
+  const setStreamStatus = useCallback((nextOrUpdater) => {
+    setStatus((prev) => {
+      const next = typeof nextOrUpdater === "function" ? nextOrUpdater(prev) : nextOrUpdater;
+      statusRef.current = next;
+      return next;
+    });
+  }, []);
+
   const startRecording = useCallback(async () => {
-    if (status === "listening" || status === "connecting" || status === "stopping") return;
+    if (
+      statusRef.current === "listening" ||
+      statusRef.current === "connecting" ||
+      statusRef.current === "stopping"
+    ) {
+      return;
+    }
+    statusRef.current = "connecting";
     setError("");
     setWarning("");
-    setStatus("connecting");
+    setStreamStatus("connecting");
     setPartialText("");
     setElapsedSeconds(0);
     hadNonZeroAudioRef.current = false;
@@ -301,7 +317,7 @@ export function useAudioStream({ language, onFinalSegment }) {
           }
           partialTextRef.current = "";
           setPartialText("");
-          setStatus("idle");
+          setStreamStatus("idle");
           ws.close(1000, "Session complete");
         } else if (msg.type === "error") {
           setError(msg.message || "Transcription error");
@@ -324,9 +340,9 @@ export function useAudioStream({ language, onFinalSegment }) {
               prev ||
               `Live transcription connection closed unexpectedly (code ${evt?.code || "unknown"}). Please try again.`
           );
-          setStatus("error");
+          setStreamStatus("error");
         } else {
-          setStatus((curr) => (curr === "error" ? curr : "idle"));
+          setStreamStatus((curr) => (curr === "error" ? curr : "idle"));
         }
       };
 
@@ -416,7 +432,7 @@ export function useAudioStream({ language, onFinalSegment }) {
         nodeRef.current = processor;
       }
 
-      setStatus("listening");
+      setStreamStatus("listening");
       const startedAt = Date.now();
       timerRef.current = setInterval(() => {
         setElapsedSeconds(Math.floor((Date.now() - startedAt) / 1000));
@@ -441,13 +457,14 @@ export function useAudioStream({ language, onFinalSegment }) {
         wsRef.current = null;
       }
       setError(err.message || "Microphone initialization failed");
-      setStatus("error");
+      setStreamStatus("error");
     }
-  }, [cleanupAudio, refreshDevices, selectedDeviceId, status]);
+  }, [cleanupAudio, refreshDevices, selectedDeviceId, setStreamStatus]);
 
   const stopRecording = useCallback(async () => {
-    if (status !== "listening" && status !== "connecting") return;
-    setStatus("stopping");
+    if (statusRef.current !== "listening" && statusRef.current !== "connecting") return;
+    statusRef.current = "stopping";
+    setStreamStatus("stopping");
     await cleanupAudio();
 
     const ws = wsRef.current;
@@ -457,14 +474,14 @@ export function useAudioStream({ language, onFinalSegment }) {
         if (ws.readyState === WebSocket.OPEN) {
           expectedCloseRef.current = true;
           setError("Server timed out finalizing the transcript. Please try again.");
-          setStatus("error");
+          setStreamStatus("error");
           ws.close();
         }
       }, 60000);
     } else {
-      setStatus("idle");
+      setStreamStatus("idle");
     }
-  }, [cleanupAudio, status]);
+  }, [cleanupAudio, setStreamStatus]);
 
   const clearTranscript = useCallback(() => {
     segmentsRef.current = [];
@@ -475,8 +492,8 @@ export function useAudioStream({ language, onFinalSegment }) {
     setElapsedSeconds(0);
     setError("");
     setWarning("");
-    setStatus("idle");
-  }, []);
+    setStreamStatus("idle");
+  }, [setStreamStatus]);
 
   useEffect(() => {
     return () => {

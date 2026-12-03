@@ -5,6 +5,7 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Loader2,
   Mic,
   RotateCcw,
   Save,
@@ -309,7 +310,11 @@ export function LiveStudio({ onSaveTranscript, saving, lastSavedAt }) {
                       onClick={startRecording}
                       disabled={isProcessing}
                     >
-                      <Mic size={15} />
+                      {status === "connecting" ? (
+                        <Loader2 size={15} className="spin" />
+                      ) : (
+                        <Mic size={15} />
+                      )}
                       {status === "connecting" ? "Connecting..." : "Resume / Record"}
                     </button>
                   </>
@@ -320,7 +325,11 @@ export function LiveStudio({ onSaveTranscript, saving, lastSavedAt }) {
                     onClick={handleStopClick}
                     disabled={status === "stopping"}
                   >
-                    <Square size={14} />
+                    {status === "stopping" ? (
+                      <Loader2 size={14} className="spin" />
+                    ) : (
+                      <Square size={14} />
+                    )}
                     {status === "stopping" ? "Finalizing..." : "Stop recording"}
                   </button>
                 )}
@@ -330,6 +339,17 @@ export function LiveStudio({ onSaveTranscript, saving, lastSavedAt }) {
             <div className="waveform-box">
               <WaveformVisualizer level={audioLevel} active={isListening} />
             </div>
+
+            {isProcessing && (
+              <div className="alert-loading" role="status" aria-live="polite">
+                <Loader2 size={16} className="spin" />
+                <span>
+                  {status === "connecting"
+                    ? "Connecting to speech recognition service..."
+                    : "Processing and finalizing your transcript..."}
+                </span>
+              </div>
+            )}
 
             {error && <div className="alert-error">{error}</div>}
             {!error && warning && (
@@ -364,15 +384,21 @@ export function LiveStudio({ onSaveTranscript, saving, lastSavedAt }) {
               </div>
 
               {segments.length === 0 && !partialText ? (
-                <div className="transcript-listening-hint">
-                  <p>Listening... Try saying:</p>
-                  <p className="hint-quote">
-                    “Today main college ja raha hoon and I have an interview tomorrow.”
-                  </p>
-                  <p className="hint-quote">
-                    “नमस्ते, आज हम speech recognition test कर रहे हैं।”
-                  </p>
-                </div>
+                status === "stopping" ? (
+                  <div className="transcript-listening-hint">
+                    <p>Finalizing audio transcription...</p>
+                  </div>
+                ) : (
+                  <div className="transcript-listening-hint">
+                    <p>Listening... Try saying:</p>
+                    <p className="hint-quote">
+                      “Today main college ja raha hoon and I have an interview tomorrow.”
+                    </p>
+                    <p className="hint-quote">
+                      “नमस्ते, आज हम speech recognition test कर रहे हैं।”
+                    </p>
+                  </div>
+                )
               ) : (
                 <div className="transcript-output-text">
                   {segments.map((seg) => (

@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Check, Copy, FileAudio, Save, Upload, Volume2, VolumeX } from "lucide-react";
+import { Check, Copy, FileAudio, Loader2, Save, Upload, Volume2, VolumeX } from "lucide-react";
 import { resampleFloat32ToInt16Pcm } from "../hooks/useAudioStream";
 import { transcribePcmFile } from "../services/api";
 import { isTtsSupported, speakText, stopSpeaking } from "../utils/tts";
@@ -62,24 +62,28 @@ export function UploadTranscribeView({ onSaveTranscript, saving }) {
   const [speaking, setSpeaking] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
   const saveLockRef = useRef(false);
+  const processingLockRef = useRef(false);
 
   const handleFileChange = async (e) => {
     const file = e.target.files?.[0];
     // Reset input value so users can re-select the same file after an error
     e.target.value = "";
-    if (!file) return;
+    if (!file || processing || processingLockRef.current) return;
 
     setError("");
     setResult(null);
     setSavedNotice(false);
-    setFileName(file.name);
-    setTitle(file.name.replace(/\.[^.]+$/, ""));
 
     const validationError = validateAudioFile(file);
     if (validationError) {
+      setFileName("");
+      setTitle("");
       setError(validationError);
       return;
     }
+
+    setFileName(file.name);
+    setTitle(file.name.replace(/\.[^.]+$/, ""));
 
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) {
@@ -87,6 +91,7 @@ export function UploadTranscribeView({ onSaveTranscript, saving }) {
       return;
     }
 
+    processingLockRef.current = true;
     setProcessing(true);
     setProgressText("Decoding audio file...");
 
@@ -149,6 +154,7 @@ export function UploadTranscribeView({ onSaveTranscript, saving }) {
     } catch (err) {
       setError(err.message || "Could not decode or transcribe this audio file.");
     } finally {
+      processingLockRef.current = false;
       setProcessing(false);
       setProgressText("");
     }
@@ -230,9 +236,9 @@ export function UploadTranscribeView({ onSaveTranscript, saving }) {
         </div>
 
         <div className="surface-card-body">
-          <div className="upload-dropzone">
+          <div className="upload-dropzone" aria-busy={processing}>
             <span className="rose-circle">
-              <FileAudio size={30} />
+              {processing ? <Loader2 size={30} className="spin" /> : <FileAudio size={30} />}
             </span>
             <h3>{processing ? progressText || `Transcribing ${fileName}...` : "Choose an audio file to transcribe"}</h3>
             <p className="muted-copy">
@@ -241,7 +247,7 @@ export function UploadTranscribeView({ onSaveTranscript, saving }) {
                 : "Audio is processed cleanly and converted into an editable transcript."}
             </p>
             <label className={`btn btn-rose upload-label ${processing ? "disabled" : ""}`}>
-              <Upload size={16} />
+              {processing ? <Loader2 size={16} className="spin" /> : <Upload size={16} />}
               {processing ? "Processing audio..." : "Select audio file"}
               <input
                 type="file"
@@ -253,7 +259,14 @@ export function UploadTranscribeView({ onSaveTranscript, saving }) {
             </label>
           </div>
 
-          {error && <div className="alert-error">{error}</div>}
+          {processing && (
+            <div className="alert-loading" role="status" aria-live="polite">
+              <Loader2 size={16} className="spin" />
+              <span>{progressText || "Processing audio and generating transcript..."}</span>
+            </div>
+          )}
+
+          {error && <div className="alert-error" role="alert">{error}</div>}
 
           {result && (
             <div className="upload-result-box">
