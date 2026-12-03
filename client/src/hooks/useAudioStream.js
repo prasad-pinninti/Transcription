@@ -49,6 +49,12 @@ export function resampleFloat32ToInt16Pcm(float32Buffer, inputSampleRate) {
 }
 
 function getWebSocketUrl() {
+  const configuredUrl = import.meta.env.VITE_WS_URL;
+
+  if (configuredUrl) {
+    return configuredUrl;
+  }
+
   const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
   return `${proto}//${window.location.host}/ws/transcribe`;
 }

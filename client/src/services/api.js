@@ -1,4 +1,5 @@
-const API_BASE = "/api";
+const API_BASE =
+  import.meta.env.VITE_API_BASE_URL || "/api";
 const TOKEN_STORAGE_KEY = "transcription_auth_token";
 
 export function getStoredToken() {
