@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AudioLines, Lock, Mail, User, X } from "lucide-react";
+import { AudioLines, Eye, EyeOff, Lock, Mail, User, X } from "lucide-react";
 import { loginUser, registerUser } from "../services/api";
 
 export function AuthModal({
@@ -13,11 +13,13 @@ export function AuthModal({
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     setMode(initialMode);
+    setShowPassword(false);
     setError("");
   }, [initialMode, open]);
 
@@ -46,6 +48,7 @@ export function AuthModal({
 
       onAuthSuccess(res);
       setPassword("");
+      setShowPassword(false);
       onClose?.();
     } catch (err) {
       setError(err.message || "Authentication failed");
@@ -96,6 +99,7 @@ export function AuthModal({
           className={`auth-tab ${mode === "login" ? "active" : ""}`}
           onClick={() => {
             setMode("login");
+            setShowPassword(false);
             setError("");
           }}
         >
@@ -108,6 +112,7 @@ export function AuthModal({
           className={`auth-tab ${mode === "register" ? "active" : ""}`}
           onClick={() => {
             setMode("register");
+            setShowPassword(false);
             setError("");
           }}
         >
@@ -154,13 +159,24 @@ export function AuthModal({
           <div className="input-with-icon">
             <Lock size={16} />
             <input
-              type="password"
+              type={showPassword ? "text" : "password"}
+              className="has-trailing-action"
               placeholder={mode === "register" ? "Minimum 6 characters" : "Enter your password"}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required
               minLength={6}
             />
+            <button
+              type="button"
+              className="password-toggle-btn"
+              onClick={() => setShowPassword((prev) => !prev)}
+              aria-label={showPassword ? "Hide password" : "Show password"}
+              aria-pressed={showPassword}
+              disabled={submitting}
+            >
+              {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+            </button>
           </div>
         </label>
 

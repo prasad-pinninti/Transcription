@@ -1571,10 +1571,11 @@ body {
   align-items: center;
 }
 
-.input-with-icon svg {
+.input-with-icon > svg {
   position: absolute;
   left: 12px;
   color: var(--text-muted);
+  pointer-events: none;
 }
 
 .input-with-icon input {
@@ -1586,6 +1587,35 @@ body {
   font-family: inherit;
   font-size: 14px;
   outline: none;
+}
+
+.input-with-icon input.has-trailing-action {
+  padding-right: 40px;
+}
+
+.password-toggle-btn {
+  position: absolute;
+  right: 6px;
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.password-toggle-btn:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--surface-muted);
+}
+
+.password-toggle-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .input-with-icon input:focus {
