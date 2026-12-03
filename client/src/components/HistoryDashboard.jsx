@@ -78,6 +78,9 @@ export function HistoryDashboard({
   const [expandedId, setExpandedId] = useState(null);
 
   const totalCount = pagination?.total ?? items.length;
+  const hasActiveFilters =
+    Boolean(String(searchQuery || "").trim()) ||
+    Boolean(languageFilter && languageFilter !== "all");
 
   useEffect(() => {
     if (!deleteTarget) return;
@@ -264,7 +267,30 @@ export function HistoryDashboard({
         <div className="recent-empty">Loading saved transcriptions...</div>
       ) : items.length === 0 ? (
         <div className="recent-empty">
-          No transcriptions found. Start speaking above or click <strong>New entry</strong>.
+          {hasActiveFilters ? (
+            <>
+              <div>
+                No saved transcripts match your current{" "}
+                {searchQuery.trim() ? `search (“${searchQuery.trim()}”)` : "language filter"}.
+              </div>
+              <div style={{ marginTop: "12px" }}>
+                <button
+                  type="button"
+                  className="btn btn-outline btn-xs"
+                  onClick={() => {
+                    onSearchChange("");
+                    onLanguageFilterChange("all");
+                  }}
+                >
+                  Clear filters
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              No transcriptions found. Start speaking above or click <strong>New entry</strong>.
+            </>
+          )}
         </div>
       ) : (
         <div className="records-list">
