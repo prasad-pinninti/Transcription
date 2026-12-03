@@ -17,7 +17,10 @@ export const config = {
         ? process.env.DB_ALLOW_PUBLIC_KEY_RETRIEVAL === "true"
         : ["localhost", "127.0.0.1", "::1"].includes(process.env.DB_HOST || "localhost"),
   },
-  whisperServiceUrl: (process.env.WHISPER_SERVICE_URL || "http://127.0.0.1:8000").replace(/\/+$/, ""),
+  whisperServiceUrl: (
+  process.env.WHISPER_SERVICE_URL ||
+  "https://transcription-whisper-iavj.onrender.com"
+).replace(/\/+$/, ""),
   authSecret: process.env.AUTH_SECRET || "dev-local-transcription-secret-change-in-prod",
   authTokenTtlSeconds: Number(process.env.AUTH_TOKEN_TTL_SECONDS || 60 * 60 * 24 * 7),
 };

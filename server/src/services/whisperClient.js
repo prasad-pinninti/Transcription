@@ -36,7 +36,7 @@ export async function transcribePcmBuffer(
 export async function checkWhisperHealth() {
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3000);
+    const timer = setTimeout(() => controller.abort(), 60000);
     try {
       const response = await fetch(`${config.whisperServiceUrl}/health`, {
         signal: controller.signal,
