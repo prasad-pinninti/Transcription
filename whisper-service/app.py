@@ -471,6 +471,47 @@ async def transcribe_pcm(
     return result
 
 
+SUPPORTED_UPLOAD_EXTENSIONS = {
+    ".wav",
+    ".mp3",
+    ".m4a",
+    ".ogg",
+    ".oga",
+    ".opus",
+    ".webm",
+    ".aac",
+    ".flac",
+    ".mp4",
+}
+
+
+def validate_uploaded_audio_metadata(
+    filename: Optional[str], content_type: Optional[str]
+) -> Optional[str]:
+    """Return a user-friendly error message if uploaded file metadata is clearly not supported audio."""
+    mime = (content_type or "").split(";", 1)[0].strip().lower()
+    if mime in ("audio/midi", "audio/mid", "audio/x-midi"):
+        return "MIDI files are not supported. Please upload a WAV, MP3, M4A, OGG, WebM, AAC, or FLAC audio file."
+
+    is_audio_mime = (
+        mime.startswith("audio/")
+        or mime in ("video/webm", "video/mp4", "application/ogg")
+    )
+    if mime and mime != "application/octet-stream" and not is_audio_mime:
+        return (
+            f"Unsupported file type ({mime}). "
+            "Please upload a WAV, MP3, M4A, OGG, WebM, AAC, or FLAC audio file."
+        )
+
+    ext = os.path.splitext((filename or "").strip())[1].lower()
+    if ext and ext not in SUPPORTED_UPLOAD_EXTENSIONS:
+        return (
+            f"Unsupported audio format ({ext}). "
+            "Supported formats: WAV, MP3, M4A, OGG, WebM, AAC, and FLAC."
+        )
+    return None
+
+
 @app.post("/transcribe")
 async def transcribe_file(
     file: UploadFile = File(...),
@@ -480,6 +521,10 @@ async def transcribe_file(
     beam_size: int = Form(default=3, ge=1, le=5),
 ):
     """Transcribe an uploaded audio file (WAV, WebM, MP3, OGG, etc.)."""
+    metadata_error = validate_uploaded_audio_metadata(file.filename, file.content_type)
+    if metadata_error:
+        raise HTTPException(status_code=400, detail=metadata_error)
+
     await ensure_model_ready()
 
     content = await file.read()

@@ -6,6 +6,7 @@ from app import (
     normalize_requested_mode,
     resolve_whisper_params,
     split_vad_speech_chunks,
+    validate_uploaded_audio_metadata,
 )
 
 
@@ -57,6 +58,12 @@ class TestWhisperHelpers(unittest.TestCase):
     def test_split_vad_speech_chunks_handles_silence(self):
         silence = np.zeros(16000, dtype=np.float32)
         self.assertEqual(split_vad_speech_chunks(silence), [])
+
+    def test_validate_uploaded_audio_metadata(self):
+        self.assertIsNone(validate_uploaded_audio_metadata("clip.mp3", "audio/mpeg"))
+        self.assertIsNone(validate_uploaded_audio_metadata("voice.webm", "video/webm"))
+        self.assertIsNotNone(validate_uploaded_audio_metadata("notes.mp3", "text/plain"))
+        self.assertIsNotNone(validate_uploaded_audio_metadata("document.pdf", "application/octet-stream"))
 
 
 if __name__ == "__main__":

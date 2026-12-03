@@ -15,23 +15,40 @@ const LANGUAGE_OPTIONS = [
 const CHUNK_DURATION_BYTES = 16000 * 2 * 30;
 const MIN_PCM_BYTES = 3200; // 0.1s at 16 kHz mono Int16
 const MAX_AUDIO_FILE_BYTES = 100 * 1024 * 1024; // 100 MB raw upload guard
-const SUPPORTED_AUDIO_EXT_RE = /\.(wav|mp3|m4a|ogg|oga|opus|webm|aac|flac|mp4|wma)$/i;
+const SUPPORTED_AUDIO_EXT_RE = /\.(wav|mp3|m4a|ogg|oga|opus|webm|aac|flac|mp4)$/i;
+const UNSUPPORTED_AUDIO_MIME_RE = /^audio\/(x-)?mid(i)?$/i;
 
 function validateAudioFile(file) {
   if (!file || file.size === 0) {
-    return "Selected audio file is empty.";
+    return "The selected audio file is empty. Please choose a valid audio recording.";
   }
   if (file.size > MAX_AUDIO_FILE_BYTES) {
     return "Audio file is too large (maximum 100 MB). Please upload a smaller recording.";
   }
-  const hasAudioMime =
-    file.type.startsWith("audio/") ||
-    file.type === "video/webm" ||
-    file.type === "application/ogg";
-  const hasAudioExt = SUPPORTED_AUDIO_EXT_RE.test(file.name || "");
-  if ((file.type && !hasAudioMime && !hasAudioExt) || (!file.type && !hasAudioExt)) {
-    return "Unsupported file format. Please select a WAV, MP3, M4A, OGG, or WebM audio file.";
+
+  const mime = String(file.type || "").trim().toLowerCase();
+  const name = String(file.name || "");
+  if (mime && UNSUPPORTED_AUDIO_MIME_RE.test(mime)) {
+    return "MIDI files are not supported. Please upload a WAV, MP3, M4A, OGG, WebM, AAC, or FLAC audio recording.";
   }
+
+  const hasSupportedMime =
+    (mime.startsWith("audio/") && !UNSUPPORTED_AUDIO_MIME_RE.test(mime)) ||
+    mime === "video/webm" ||
+    mime === "video/mp4" ||
+    mime === "application/ogg";
+
+  // Reject explicit non-audio MIME types (e.g. text/plain, application/pdf, image/*) even if renamed
+  if (mime && mime !== "application/octet-stream" && !hasSupportedMime) {
+    return `Invalid file type (${mime}). Please select a supported audio file (WAV, MP3, M4A, OGG, WebM, AAC, or FLAC).`;
+  }
+
+  if ((!mime || mime === "application/octet-stream") && !SUPPORTED_AUDIO_EXT_RE.test(name)) {
+    const extMatch = name.match(/\.([^.]+)$/);
+    const extLabel = extMatch ? `.${extMatch[1].toLowerCase()}` : "unknown";
+    return `Unsupported audio format (${extLabel}). Supported formats: WAV, MP3, M4A, OGG, WebM, AAC, and FLAC.`;
+  }
+
   return "";
 }
 
@@ -72,14 +89,17 @@ export function UploadTranscribeView({ onSaveTranscript, saving }) {
     setError("");
     setResult(null);
     setSavedNotice(false);
-    setFileName(file.name);
-    setTitle(file.name.replace(/\.[^.]+$/, ""));
 
     const validationError = validateAudioFile(file);
     if (validationError) {
+      setFileName("");
+      setTitle("");
       setError(validationError);
       return;
     }
+
+    setFileName(file.name);
+    setTitle(file.name.replace(/\.[^.]+$/, ""));
 
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) {
@@ -100,8 +120,11 @@ export function UploadTranscribeView({ onSaveTranscript, saving }) {
           audioBuffer = await ctx.decodeAudioData(arrayBuffer);
         } catch {
           throw new Error(
-            "Could not decode this audio file. Please make sure it is a valid WAV, MP3, M4A, OGG, or WebM recording."
+            "Could not decode this audio file. Please make sure it is a valid WAV, MP3, M4A, OGG, WebM, AAC, or FLAC recording."
           );
+        }
+        if (!audioBuffer || audioBuffer.numberOfChannels === 0 || audioBuffer.length === 0) {
+          throw new Error("The uploaded file does not contain a valid audio track.");
         }
         const mono = mixToMonoFloat32(audioBuffer);
         pcm16Buffer = resampleFloat32ToInt16Pcm(mono, audioBuffer.sampleRate);
@@ -245,7 +268,7 @@ export function UploadTranscribeView({ onSaveTranscript, saving }) {
               {processing ? "Processing audio..." : "Select audio file"}
               <input
                 type="file"
-                accept="audio/*"
+                accept="audio/*,.wav,.mp3,.m4a,.ogg,.oga,.opus,.webm,.aac,.flac"
                 hidden
                 onChange={handleFileChange}
                 disabled={processing}
@@ -253,7 +276,11 @@ export function UploadTranscribeView({ onSaveTranscript, saving }) {
             </label>
           </div>
 
-          {error && <div className="alert-error">{error}</div>}
+          {error && (
+            <div className="alert-error" role="alert">
+              {error}
+            </div>
+          )}
 
           {result && (
             <div className="upload-result-box">
