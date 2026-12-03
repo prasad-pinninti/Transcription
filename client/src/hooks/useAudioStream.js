@@ -81,6 +81,17 @@ export function useAudioStream({ language, onFinalSegment }) {
   const silenceWarnTimerRef = useRef(null);
   const hadNonZeroAudioRef = useRef(false);
   const expectedCloseRef = useRef(false);
+  const partialTextRef = useRef("");
+  const segmentsRef = useRef([]);
+  const baseSegmentCountRef = useRef(0);
+
+  useEffect(() => {
+    partialTextRef.current = partialText;
+  }, [partialText]);
+
+  useEffect(() => {
+    segmentsRef.current = segments;
+  }, [segments]);
 
   const refreshDevices = useCallback(async () => {
     if (!navigator.mediaDevices?.enumerateDevices) return;
@@ -157,6 +168,7 @@ export function useAudioStream({ language, onFinalSegment }) {
     setElapsedSeconds(0);
     hadNonZeroAudioRef.current = false;
     expectedCloseRef.current = false;
+    baseSegmentCountRef.current = segmentsRef.current.length;
 
     try {
       if (!navigator.mediaDevices?.getUserMedia) {
@@ -208,8 +220,11 @@ export function useAudioStream({ language, onFinalSegment }) {
         }
 
         if (msg.type === "partial") {
-          setPartialText(msg.clear ? "" : msg.text || "");
+          const nextPartial = msg.clear ? "" : msg.text || "";
+          partialTextRef.current = nextPartial;
+          setPartialText(nextPartial);
         } else if (msg.type === "final") {
+          partialTextRef.current = "";
           setPartialText("");
           const segment = {
             id: msg.segmentId || `${Date.now()}-${Math.random()}`,
@@ -219,9 +234,14 @@ export function useAudioStream({ language, onFinalSegment }) {
             durationSec: msg.durationSec || 0,
             timestamp: new Date().toISOString(),
           };
-          setSegments((prev) => (prev.some((s) => s.id === segment.id) ? prev : [...prev, segment]));
+          setSegments((prev) => {
+            const next = prev.some((s) => s.id === segment.id) ? prev : [...prev, segment];
+            segmentsRef.current = next;
+            return next;
+          });
           onFinalRef.current?.(segment);
         } else if (msg.type === "session_final") {
+          partialTextRef.current = "";
           setPartialText("");
           const fullSegment = {
             id: msg.segmentId || `session-${Date.now()}`,
@@ -231,16 +251,55 @@ export function useAudioStream({ language, onFinalSegment }) {
             durationSec: msg.durationSec || 0,
             timestamp: new Date().toISOString(),
           };
-          setSegments([fullSegment]);
+          setSegments((prev) => {
+            const next = [...prev.slice(0, baseSegmentCountRef.current), fullSegment];
+            segmentsRef.current = next;
+            return next;
+          });
           onFinalRef.current?.(fullSegment);
         } else if (msg.type === "no_speech") {
-          setWarning(msg.message || "No speech detected in that recording.");
+          // Promote visible partial text if Whisper emitted no final segment
+          if (segmentsRef.current.length === baseSegmentCountRef.current && partialTextRef.current.trim()) {
+            const fallbackSeg = {
+              id: `partial-fallback-${Date.now()}`,
+              text: partialTextRef.current.trim(),
+              language: languageRef.current,
+              detectedLanguages: [],
+              durationSec: 0,
+              timestamp: new Date().toISOString(),
+            };
+            setSegments((prev) => {
+              const next = [...prev, fallbackSeg];
+              segmentsRef.current = next;
+              return next;
+            });
+            partialTextRef.current = "";
+            setPartialText("");
+          } else {
+            setWarning(msg.message || "No speech detected in that recording.");
+          }
         } else if (msg.type === "stopped") {
           if (stopTimeoutRef.current) {
             clearTimeout(stopTimeoutRef.current);
             stopTimeoutRef.current = null;
           }
           expectedCloseRef.current = true;
+          if (segmentsRef.current.length === baseSegmentCountRef.current && partialTextRef.current.trim()) {
+            const fallbackSeg = {
+              id: `partial-fallback-${Date.now()}`,
+              text: partialTextRef.current.trim(),
+              language: languageRef.current,
+              detectedLanguages: [],
+              durationSec: 0,
+              timestamp: new Date().toISOString(),
+            };
+            setSegments((prev) => {
+              const next = [...prev, fallbackSeg];
+              segmentsRef.current = next;
+              return next;
+            });
+          }
+          partialTextRef.current = "";
           setPartialText("");
           setStatus("idle");
           ws.close(1000, "Session complete");
@@ -408,6 +467,9 @@ export function useAudioStream({ language, onFinalSegment }) {
   }, [cleanupAudio, status]);
 
   const clearTranscript = useCallback(() => {
+    segmentsRef.current = [];
+    partialTextRef.current = "";
+    baseSegmentCountRef.current = 0;
     setSegments([]);
     setPartialText("");
     setElapsedSeconds(0);

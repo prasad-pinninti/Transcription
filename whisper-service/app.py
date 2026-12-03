@@ -149,8 +149,8 @@ def _transcribe_single_slice(
         repetition_penalty=1.1,
         no_repeat_ngram_size=3,
         compression_ratio_threshold=2.2,
-        log_prob_threshold=-1.0,
-        no_speech_threshold=0.6,
+        log_prob_threshold=-1.5,
+        no_speech_threshold=0.75,
         condition_on_previous_text=False,
         initial_prompt=prompt,
         hotwords=hotwords,
@@ -167,9 +167,9 @@ def _transcribe_single_slice(
         cleaned = seg.text.strip()
         if not cleaned:
             continue
-        if seg.no_speech_prob > 0.72:
+        if seg.no_speech_prob > 0.85:
             continue
-        if seg.avg_logprob < -1.15 and len(cleaned) < 25:
+        if seg.avg_logprob < -1.85 and seg.no_speech_prob > 0.55:
             continue
         if mode == "hi-en" and ARABIC_SCRIPT_RE.search(cleaned):
             continue
@@ -210,7 +210,14 @@ def run_transcription(
     chunk_langs: list[str] = []
     prob_samples: list[float] = []
 
-    if mode == "hi-en" and isinstance(audio_input, np.ndarray) and len(audio_input) >= 4000:
+    # For fast live partials (beam_size == 1), run a single pass without per-chunk splitting
+    # to keep CPU latency low; for final passes (beam_size >= 2), detect hi/en per VAD chunk.
+    if (
+        mode == "hi-en"
+        and beam_size >= 2
+        and isinstance(audio_input, np.ndarray)
+        and len(audio_input) >= 4000
+    ):
         speech_ranges = split_vad_speech_chunks(audio_input, sample_rate=16000)
         if not speech_ranges:
             duration = duration_override if duration_override is not None else len(audio_input) / 16000.0

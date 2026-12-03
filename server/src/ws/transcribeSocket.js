@@ -7,14 +7,14 @@ const BYTES_PER_SAMPLE = 2;
 const BYTES_PER_SECOND = SAMPLE_RATE * BYTES_PER_SAMPLE;
 
 const PRE_ROLL_BYTES = BYTES_PER_SECOND * 1; // Keep 1.0s pre-roll before speech onset
-const MIN_AUDIO_BYTES = Math.floor(BYTES_PER_SECOND * 0.45);
+const MIN_AUDIO_BYTES = Math.floor(BYTES_PER_SECOND * 0.3);
 const MAX_UTTERANCE_BYTES = BYTES_PER_SECOND * 14;
 const OVERLAP_BYTES = BYTES_PER_SECOND * 1;
 const MAX_FULL_RETRANSCRIBE_BYTES = BYTES_PER_SECOND * 45;
 
 // Sensitive threshold for laptop/headset mics; Silero VAD in Whisper handles silence filtering
 const SPEECH_RMS_THRESHOLD = 0.002;
-const PARTIAL_INTERVAL_MS = 1500;
+const PARTIAL_INTERVAL_MS = 2200;
 const SILENCE_FINALIZE_MS = 1400;
 const CHECK_INTERVAL_MS = 250;
 const HEARTBEAT_INTERVAL_MS = 20000;
@@ -213,7 +213,7 @@ export function attachTranscribeWebSocket(httpServer, { transcribeFn = transcrib
           const result = await transcribeFn(snapshot, {
             language: langSnapshot,
             vadFilter: true,
-            beamSize: 3,
+            beamSize: 2,
           });
 
           const rawText = String(result?.text || "").trim();
@@ -271,7 +271,7 @@ export function attachTranscribeWebSocket(httpServer, { transcribeFn = transcrib
           const result = await transcribeFn(fullBuffer, {
             language: langSnapshot,
             vadFilter: true,
-            beamSize: 3,
+            beamSize: 2,
           });
 
           if (result?.text && result.text.trim()) {
@@ -295,13 +295,19 @@ export function attachTranscribeWebSocket(httpServer, { transcribeFn = transcrib
           return;
         }
       } else {
+        if (!speechDetected && totalBytes >= MIN_AUDIO_BYTES) {
+          speechDetected = true;
+        }
         await enqueueFinalInference("stop");
       }
 
-      if (emittedFinalCount === 0 && sessionBytes >= MIN_AUDIO_BYTES) {
+      if (emittedFinalCount === 0) {
         sendJson(ws, {
           type: "no_speech",
-          message: "No speech detected in the recorded audio. Check your microphone level or input device.",
+          message:
+            sessionBytes < MIN_AUDIO_BYTES
+              ? "Recording was too short. Please speak for at least 1 second before stopping."
+              : "No speech detected in the recorded audio. Check your microphone level or input device.",
         });
       }
     }
