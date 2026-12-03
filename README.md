@@ -113,33 +113,9 @@ Start MySQL with a user allowed to create and use the application database. The 
 
 ```bash
 cd server
-```
-
-Copy `.env.example` to `.env` and update the values:
-
-```env
-PORT=5000
-CORS_ORIGIN=http://localhost:5173
-
-DB_HOST=localhost
-DB_PORT=3306
-DB_USER=root
-DB_PASSWORD=your_mysql_password
-DB_NAME=realtime_transcription
-DB_ALLOW_PUBLIC_KEY_RETRIEVAL=true
-DB_SSL=false
-
-WHISPER_SERVICE_URL=http://127.0.0.1:8000
-AUTH_SECRET=replace_with_a_long_random_secret
-AUTH_TOKEN_TTL_SECONDS=604800
-```
-
-```bash
 npm install
 npm run dev
 ```
-
-Runs at `http://localhost:5000`.
 
 ### 3️⃣ Transcription Service
 
@@ -151,22 +127,7 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-Copy `.env.example` to `.env`:
 
-```env
-WHISPER_MODEL_SIZE=small
-WHISPER_DEVICE=cpu
-WHISPER_COMPUTE_TYPE=int8
-WHISPER_CPU_THREADS=6
-PORT=8000
-HOST=0.0.0.0
-```
-
-```bash
-uvicorn app:app --host 0.0.0.0 --port 8000
-```
-
-Runs at `http://localhost:8000`. The first startup takes longer while the model downloads and loads.
 
 ### 4️⃣ Frontend
 
@@ -176,7 +137,6 @@ npm install
 npm run dev
 ```
 
-Open the URL shown (normally `http://localhost:5173`) and allow microphone access.
 
 ## 📡 API Reference
 
@@ -223,4 +183,5 @@ cd server && npm test           # Backend tests
 
 ```bash
 cd client && npm run build      # Output: client/dist/
+live link:https://transcription-indol.vercel.app
 ```
