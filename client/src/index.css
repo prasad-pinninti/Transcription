@@ -1052,6 +1052,29 @@ body {
   -webkit-line-clamp: unset;
 }
 
+@media (max-width: 640px) {
+  .recent-header {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .record-row {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+
+  .record-actions {
+    width: 100%;
+    justify-content: flex-end;
+    padding-top: 6px;
+    border-top: 1px solid var(--border-light);
+  }
+
+  .record-body {
+    margin-left: 0;
+  }
+}
+
 .recent-empty {
   border: 1px dashed var(--border);
   border-radius: 8px;
